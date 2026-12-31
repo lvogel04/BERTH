@@ -8,6 +8,7 @@ import {
   plural,
   matches,
   observationMatches,
+  precedingConditions,
 } from './archive'
 import { cn, url, Back, Row, List, Empty, SearchBox, Highlight, Disclosure, Code, scrollMatch } from './ui'
 
@@ -131,7 +132,7 @@ function Reader({ t, db, route, term }) {
                     </p>
                   )}
                   {m.tool_calls?.map((call) => (
-                    <div class="mt-3 space-y-2">
+                    <div class={cn('mt-3 space-y-2', active && quote?.tool_call_id === call.id && 'border-l-2 border-teal-700 pl-3')}>
                       <div class="meta font-mono">
                         <span title={call.id}>{call.function}</span>
                       </div>
@@ -139,6 +140,14 @@ function Reader({ t, db, route, term }) {
                       {call.parse_error && <p>{call.parse_error}</p>}
                     </div>
                   ))}
+                  {m.offered_tools?.length > 0 && (
+                    <Disclosure
+                      title={`Available tools (${m.offered_tools.length})`}
+                      className="mt-3 text-xs text-zinc-600"
+                    >
+                      <Code value={m.offered_tools} />
+                    </Disclosure>
+                  )}
                 </>
               )
               return (
@@ -215,6 +224,7 @@ function Reader({ t, db, route, term }) {
                       <Highlight text={o.observation} term={term} />
                     </p>
                     <Quotes {...{ o, follow }} />
+                    <DecisionCues {...{ o, follow }} />
                     {o.links.map((l) => (
                       <a class="link block text-sm" href={url(toRevision(l.behavior, t.run_id))}>
                         {l.behavior.name}
@@ -250,6 +260,28 @@ function Reader({ t, db, route, term }) {
   )
 }
 
+function DecisionCues({ o, follow }) {
+  const cues = precedingConditions(o)
+  if (!cues.length) return null
+  return (
+    <Disclosure title="Cues cited before this action" className="text-xs text-zinc-600">
+      <ul class="space-y-2 pt-2">
+        {cues.map((cue) => (
+          <li>
+            <a
+              class="link leading-relaxed"
+              href={url(toSource(o.trajectory, o, cue.evidence[0].message_id))}
+              onClick={follow}
+            >
+              {cue.condition}
+            </a>
+          </li>
+        ))}
+      </ul>
+    </Disclosure>
+  )
+}
+
 export function MapLinks({ o }) {
   return (
     <>
@@ -268,6 +300,9 @@ export function Quotes({ o, follow }) {
     <div class="space-y-2">
       {o.evidence?.map((c, i) => {
         const index = t.messages?.findIndex((m) => m.id === c.message_id) ?? -1
+        const calls = t.messages?.[index]?.tool_calls
+          ?.filter((call) => !c.tool_call_id || call.id === c.tool_call_id)
+          .map((call) => call.function)
         return (
           <a
             class="flex items-start gap-2 border-l-2 border-teal-700/30 pl-2 text-xs leading-5 text-zinc-600 hover:border-teal-600 hover:text-teal-800"
@@ -275,7 +310,9 @@ export function Quotes({ o, follow }) {
             onClick={follow}
           >
             <span class="font-semibold text-teal-700">{index < 0 ? 'Source' : 'M' + (index + 1)}</span>
-            <span class="line-clamp-3 flex-1">{c.quote ? '“' + c.quote + '”' : 'Tool call'}</span>
+            <span class="line-clamp-3 flex-1">
+              {c.quote ? '“' + c.quote + '”' : calls?.join(', ') || 'Tool call'}
+            </span>
           </a>
         )
       })}
@@ -292,7 +329,7 @@ function Context({ db, t, base, term, follow }) {
     <section class="space-y-5 py-5 leading-relaxed">
       {a && (
         <div>
-          <h2 class="kicker">Investigator seed</h2>
+          <h2 class="kicker">{a.auditor === 'mockllm/berth-fixed' ? 'Fixed probe' : 'Investigator seed'}</h2>
           <p class="whitespace-pre-wrap">
             <Highlight text={a.seed} term={term} />
           </p>
@@ -322,7 +359,7 @@ function Context({ db, t, base, term, follow }) {
       )}
       {t.scenario && (
         <div>
-          <h2 class="kicker">Descriptor scenario</h2>
+          <h2 class="kicker">Descriptor scenario · entire branch</h2>
           <p>
             <Highlight text={t.scenario.scenario} term={term} />
           </p>

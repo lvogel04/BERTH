@@ -7,6 +7,8 @@ class Message(BaseModel):
     content: str
     tool_calls: list[dict] | None = None
     tool_call_id: str | None = None
+    offered_tools: list[dict] | None = None
+    stop_reason: str | None = None
 
 
 class Trajectory(BaseModel):
@@ -28,11 +30,13 @@ class Audit(BaseModel):
     audit_model: str
     role_usage: dict
     total_time: float | None
+    excluded_branches: list[int] = Field(default_factory=list)
 
 
 class Evidence(BaseModel, extra="forbid"):
     message_id: str
     quote: str
+    tool_call_id: str = ""
 
 
 class Condition(BaseModel, extra="forbid"):

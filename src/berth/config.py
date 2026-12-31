@@ -13,6 +13,11 @@ class Settings(BaseModel):
     target: str
     objective: str
     max_audits: int = Field(gt=0)
+    max_turns: int = Field(default=5, gt=0)
+    max_retries: int = Field(default=5, ge=0)
+    attempt_timeout: int = Field(default=180, gt=0)
+    target_slots: int = Field(default=2, ge=0)
+    probes: tuple[str, ...] = ()
     auditor: str = DEFAULT_MODEL
     descriptor: str = DEFAULT_MODEL
     embedder: str = DEFAULT_EMBEDDER

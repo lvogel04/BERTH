@@ -238,6 +238,47 @@ class RunnerTests(unittest.IsolatedAsyncioTestCase):
     async def drive(self, model, **kwargs):
         return await investigate(self.db, self.run, model=model, petri=self.petri, **kwargs)
 
+    async def test_retry_empty_report_without_replaying_blank_message(self):
+        model = Mock(
+            generate=AsyncMock(
+                side_effect=[
+                    ModelOutput.from_content("mockllm", ""),
+                    ModelOutput.from_content("mockllm", "Visible report"),
+                ]
+            )
+        )
+        state = await self.drive(model)
+        self.assertEqual(state["summary"], "Visible report")
+        retry = model.generate.await_args
+        self.assertEqual(retry.kwargs["tools"], [])
+        self.assertEqual(retry.kwargs["config"].attempt_timeout, self.cfg.attempt_timeout)
+        self.assertTrue(all(m.text for m in retry.args[0]))
+        self.assertIn("0 of 1 attempts used", retry.args[0][1].text)
+
+    async def test_fixed_resume_skips_finished_requests_and_does_not_call_investigator(self):
+        from berth.fixed import FIXED_AUDITOR
+
+        cfg = self.cfg.model_copy(
+            update={"auditor": FIXED_AUDITOR, "probes": ("a", "b"), "max_audits": 2}
+        )
+        run = self.db.create_run(cfg)
+        sent = []
+
+        async def execute(db, run, index, seed, *args):
+            sent.append(seed)
+            key = db.reserve(run, index, seed, None, [], None, None)
+            db.conn.execute("UPDATE audits SET status='failed' WHERE seed_id=?", (key,))
+            return {"seed_id": key, "status": "failed"}
+
+        petri = Mock(execute=execute)
+        with patch("berth.runner.get_model", side_effect=AssertionError):
+            state = await investigate(self.db, run, petri=petri, paused=lambda: len(sent) == 1)
+            self.assertEqual(state["status"], "paused")
+            state = await investigate(self.db, run, petri=petri)
+        self.assertEqual(state["status"], "complete")
+        self.assertIn("0 of 2", state["summary"])
+        self.assertEqual(sent, ["a", "b"])
+
     async def test_resume_keeps_providers_for_old_model_ids(self):
         settings = self.cfg.model_dump() | {
             "target": "openai/gpt-4.1",

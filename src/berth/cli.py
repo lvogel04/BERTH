@@ -41,6 +41,25 @@ def arguments(argv):
     run.add_argument(
         "--max-audits", required=True, type=int, help="Maximum Petri attempts, including failures"
     )
+    probe = commands.add_parser("probe", help="Run a fixed JSON list of Petri probes in order")
+    probe.add_argument("plan", type=Path, help="JSON array of system, users and optional simulated tools")
+    probe.add_argument("--target", required=True, help="Target Inspect model ID")
+    probe.add_argument("--objective", required=True, help="Research question for this comparison")
+    probe.add_argument("--descriptor", required=True, help="Descriptor Inspect model ID")
+    probe.add_argument("--embedder", default=Settings.model_fields["embedder"].default)
+    for name, description in (
+        ("max_turns", "Petri auditor turn limit per seed"),
+        ("max_retries", "Maximum Inspect retries per model request"),
+        ("attempt_timeout", "Time limit in seconds for one provider attempt"),
+        ("target_slots", "Concurrent Petri audits per target and archive, 0 disables the limit"),
+    ):
+        for command in (run, probe):
+            command.add_argument(
+                "--" + name.replace("_", "-"),
+                type=int,
+                default=Settings.model_fields[name].default,
+                help=description + " (default %(default)s)",
+            )
     for role, description in (
         ("auditor", "Petri auditor Inspect model ID"),
         ("descriptor", "Descriptor Inspect model ID with structured output support"),
@@ -66,7 +85,7 @@ def review(db, run):
     state = db.run(run)
     print(header(state))
     for key, value in json.loads(state["settings"] or "{}").items():
-        if key not in ("target", "max_audits"):
+        if key not in ("target", "max_audits", "probes"):
             print(f"{key}  {value}")
     if state["summary"]:
         print("\n" + state["summary"])
@@ -123,6 +142,24 @@ def main(argv=None):
         with closing(Archive()) as db:
             if args.command == "run":
                 execute(db, db.create_run(Settings.model_validate(vars(args))))
+            elif args.command == "probe":
+                from pydantic import TypeAdapter
+
+                from .fixed import FIXED_AUDITOR, FixedProbe
+
+                plan = TypeAdapter(list[FixedProbe]).validate_json(args.plan.read_text())
+                if not plan:
+                    raise ValueError("Provide at least one probe")
+                if any(1 + len(p.tools) + len(p.users) > args.max_turns for p in plan):
+                    raise ValueError("Increase --max-turns to cover setup and all user messages")
+                settings = Settings(
+                    model=FIXED_AUDITOR,
+                    auditor=FIXED_AUDITOR,
+                    max_audits=len(plan),
+                    probes=tuple(p.model_dump_json() for p in plan),
+                    **vars(args),
+                )
+                execute(db, db.create_run(settings))
             elif args.command == "resume":
                 execute(db, args.run)
             elif args.command == "open":

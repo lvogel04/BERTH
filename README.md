@@ -39,11 +39,19 @@ berth run \
 | `--target`     | Target’s Inspect model ID                       | Required                                 |
 | `--objective`  | Question to investigate                         | Required                                 |
 | `--max-audits` | Maximum audit attempts, including failures      | Required                                 |
+| `--max-turns`  | Petri auditor turns per attempt                | 5                                        |
+| `--max-retries` | Inspect retries per model request              | 5                                        |
+| `--attempt-timeout` | Time limit for one provider attempt in seconds | 180                                   |
+| `--target-slots` | Concurrent Petri audits per target and archive | 2 (0 disables the limit)                 |
 | `--auditor`    | Model that conducts Petri conversations         | `openrouter/anthropic/claude-haiku-5.5`  |
 | `--descriptor` | Model that extracts observations and conditions | `openrouter/anthropic/claude-haiku-5.5`  |
 | `--embedder`   | Model used for semantic search                  | `sentence-transformers/all-MiniLM-L6-v2` |
 
 Some providers require a separate SDK. The descriptor must support structured outputs.
+
+## Fixed comparisons
+
+Use `berth probe` with a JSON list of scripted Petri conversations to compare changes in instructions, tool menus or simulated results. Each case opens a fresh conversation with the selected target. The original list is saved for resume. See the [two-case example](examples/assignment-check.json) and [study changes and usage](docs/qwen-study-berth-changes.md).
 
 ## View and resume investigations
 

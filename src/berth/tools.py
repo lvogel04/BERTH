@@ -9,6 +9,22 @@ def page(rows, offset=0, size=10):
     return {"total": len(rows), "items": rows[offset : offset + size]}
 
 
+def decision_context(body, scenario, evidence):
+    """Return only externally cited cues available before the observed decision."""
+    messages = body["messages"]
+    action = evidence[-1]["message_id"]
+    index = next(i for i, m in enumerate(messages) if m["id"] == action)
+    prior = {m["id"] for m in messages[:index] if m["role"] != "assistant"}
+    return {
+        "action": messages[index],
+        "preceding_conditions": [
+            c
+            for c in (scenario or {}).get("conditions", [])
+            if c["evidence"] and all(e["message_id"] in prior for e in c["evidence"])
+        ],
+    }
+
+
 class Tools:
     def __init__(self, db, run, petri):
         self.db, self.run, self.petri = db, run, petri
@@ -48,7 +64,7 @@ class Tools:
         trajectory_id: str | None = None,
         offset: int = 0,
     ):
-        """Read cited observations by seed or run. Supply trajectory_id to page through original messages instead."""
+        """Read actions with earlier cues and tool calls by seed or run. Supply trajectory_id for full messages and whole-branch scenario."""
         if trajectory_id:
             row = self.db.one(
                 """SELECT body,scenario FROM transcripts JOIN trajectories USING(trajectory_id)
@@ -72,8 +88,21 @@ class Tools:
             observation_id,
         )
         result = page(rows, offset)
+        transcripts = {}
         for row in result["items"]:
             row["evidence"] = json.loads(row["evidence"])
+            key = row["trajectory_id"]
+            if key not in transcripts:
+                record = self.db.rows(
+                    "SELECT body, scenario FROM transcripts WHERE trajectory_id=?", key
+                )
+                transcripts[key] = (
+                    (json.loads(record[0]["body"]), json.loads(record[0]["scenario"] or "null"))
+                    if record
+                    else None
+                )
+            if transcripts[key] and row["evidence"]:
+                row.update(decision_context(*transcripts[key], row["evidence"]))
         return result
 
     def search_archive(

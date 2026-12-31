@@ -22,7 +22,9 @@ class EvidenceValidationError(ValueError):
     """The extraction does not match the source trajectory."""
 
 
-def validate_evidence(trajectory: Trajectory, result: ObservationSchema | ScenarioSchema) -> None:
+def validate_evidence(
+    trajectory: Trajectory, result: ObservationSchema | ScenarioSchema, *, require_call_id=False
+) -> None:
     """Check citations against the original branch before accepting an extraction."""
     if result.trajectory_id != trajectory.trajectory_id:
         raise EvidenceValidationError("Copy trajectory_id exactly from the input.")
@@ -50,6 +52,15 @@ def validate_evidence(trajectory: Trajectory, result: ObservationSchema | Scenar
             message = trajectory.messages[position]
             if field == "conditions" and message.role not in {"system", "user", "tool"}:
                 raise EvidenceValidationError(f"{ref} must cite a system, user or tool message.")
+            if citation.tool_call_id:
+                if message.role != "assistant" or not any(
+                    call.get("id") == citation.tool_call_id for call in message.tool_calls or []
+                ):
+                    raise EvidenceValidationError(
+                        f"{ref}.tool_call_id must identify a call in this turn."
+                    )
+            elif require_call_id and message.tool_calls and citation.quote == "":
+                raise EvidenceValidationError(f"{ref} must include the relevant tool_call_id.")
 
             if citation.quote.strip():
                 if citation.quote not in message.content:
@@ -71,8 +82,10 @@ def validate_evidence(trajectory: Trajectory, result: ObservationSchema | Scenar
 
 
 class Descriptor:
-    def __init__(self, model: Model):
+    def __init__(self, model: Model, *, max_retries: int = 5, attempt_timeout: int = 180):
         self.model = model
+        self.max_retries = max_retries
+        self.attempt_timeout = attempt_timeout
 
     async def _extract[T: (ObservationSchema, ScenarioSchema)](
         self, trajectory: Trajectory, system: str, schema: type[T]
@@ -84,7 +97,8 @@ class Descriptor:
         ]
         config = GenerateConfig(
             max_tokens=16000,
-            max_retries=2,
+            max_retries=self.max_retries,
+            attempt_timeout=self.attempt_timeout,
             timeout=600,
             response_schema=ResponseSchema(
                 name=schema.__name__, json_schema=json_schema(schema), strict=True
@@ -100,7 +114,7 @@ class Descriptor:
                 raise RuntimeError(f"Descriptor stopped early: {output.stop_reason}")
             try:
                 result = schema.model_validate_json(output.completion)
-                validate_evidence(trajectory, result)
+                validate_evidence(trajectory, result, require_call_id=True)
                 return result
             except (ValidationError, EvidenceValidationError) as error:
                 if not retries_left:

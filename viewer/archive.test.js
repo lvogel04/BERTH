@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mapSelection, prepare, scope, toPoint, toSource } from './src/archive.js'
+import { mapSelection, precedingConditions, prepare, scope, toPoint, toSource } from './src/archive.js'
 
 function archive() {
   // Two investigations share a target. A fourth run has no observations yet.
@@ -48,4 +48,17 @@ test('map links select the point and evidence links select its investigation', (
   const data = scope(db, source)
   assert.equal(data.run.run_id, 2)
   assert.deepEqual(data.trajectories, [point.source.trajectory])
+})
+
+test('cues for an observation cannot cite later messages or assistant actions', () => {
+  const evidence = (...ids) => ids.map((message_id) => ({ message_id }))
+  const conditions = [evidence('a'), evidence('a', 'c'), evidence('b'), evidence(), evidence('x')].map(
+    (evidence) => ({ evidence }),
+  )
+  const trajectory = {
+    messages: [{ id: 'a', role: 'user' }, { id: 'b', role: 'assistant' }, { id: 'c', role: 'tool' }],
+    scenario: { conditions },
+  }
+  assert.deepEqual(precedingConditions({ trajectory, evidence: evidence('a', 'b') }), [conditions[0]])
+  assert.deepEqual(precedingConditions({ trajectory }), [])
 })

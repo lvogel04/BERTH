@@ -5,12 +5,26 @@ export const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's')
 export const runName = (r) => r.settings?.objective || shortModel(r.target_model)
 
 function title(t) {
+  if (t.audit?.auditor === 'mockllm/berth-fixed' && t.audit.intended?.length) {
+    return ['A' + t.seed_id, ...t.audit.intended].join(' · ')
+  }
   const label = String(t.audit?.label ?? '')
   if (label && /[a-z]/i.test(label) && !/^[a-f0-9-]{30,}$/i.test(label)) {
     return (label[0].toUpperCase() + label.slice(1).replaceAll('_', ' ')).replace(/\bai\b/gi, 'AI')
   }
   const text = t.scenario?.scenario || t.audit?.seed || t.trajectory_id
   return text.length > 90 ? text.slice(0, 87) + '…' : text
+}
+
+export function precedingConditions(o) {
+  const t = o.trajectory
+  const action = o.evidence?.at(-1)?.message_id
+  const index = t.messages?.findIndex((m) => m.id === action) ?? -1
+  if (index < 1) return []
+  const prior = new Set(t.messages.slice(0, index).filter((m) => m.role !== 'assistant').map((m) => m.id))
+  return (t.scenario?.conditions ?? []).filter(
+    (c) => c.evidence.length && c.evidence.every((e) => prior.has(e.message_id)),
+  )
 }
 
 export function prepare(data) {
